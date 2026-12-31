@@ -67,35 +67,35 @@ export function firstWeight(id, p, unit, EX, year) {
   const kg = share * Math.min(p.weight || 50, cap) * age * exp;
   return { w: snap(fromKg(kg, unit), id, unit, EX), why: missing.length ? '정보가 부족해 가볍게 잡았어요' : '몸 정보로 계산한 첫 무게예요', missing };
 }
-/* Automatic load decisions use logged working sets. See 00_AI/notes/2026-12-31-auto-coach.md. */
-const RETURN_AFTER = 14 * 24 * 3600e3;
-export function nextWeight(id, last, unit, feel, EX, now, profile) {
-  const step = stepOf(id, unit, EX);
+/* Weight rules as agreed in the design, section 7. The break is counted from the last workout of any kind: the A and B
+   days alternate, so one exercise is often two weeks old although the person trains every week. */
+const DAY = 24 * 3600e3, RETURN_AFTER = 14 * DAY, LONG_BREAK = 56 * DAY;
+export function nextWeight(id, last, unit, feel, EX, now, profile, lastWorkout = last.at) {
+  const step = stepOf(id, unit, EX), away = now - lastWorkout;
   const w = last.unit === unit ? last.w : snap(fromKg(toKg(last.w, last.unit), unit), id, unit, EX);
-  if (Number.isFinite(last.at) && now - last.at >= RETURN_AFTER) {
-    const start = firstWeight(id, profile, unit, EX, new Date(now).getFullYear());
-    return {
-      w: Math.max(step, Math.min(start.w, snap(w - step, id, unit, EX))),
-      why: '오랜만이라 무게를 낮춰 시작해요',
-      missing: start.missing,
-      returning: true
-    };
+  if (Number.isFinite(lastWorkout) && away >= RETURN_AFTER) {
+    const lower = snap(w - step, id, unit, EX), start = away >= LONG_BREAK ? firstWeight(id, profile, unit, EX, new Date(now).getFullYear()) : { w: lower, missing: [] };
+    return { w: Math.max(step, Math.min(start.w, lower)), why: '오랜만이라 무게를 낮춰 시작해요', missing: start.missing, returning: true };
   }
-  if (last.feel === 'hard' || last.missed) {
-    return { w: Math.max(step, w - step), why: '지난 기록에 맞춰 한 단계 내려요', missing: [] };
-  }
-  if (last.feel === 'easy' && feel !== 'tired' && last.easyRun >= 2 && step / w <= .1 + 1e-9) {
-    return { w: w + step, why: '두 번 연속 여유가 있어 한 단계 올려요', missing: [] };
+  if (last.missed && last.feel === 'easy') return { w, why: '지난번과 같은 무게예요', missing: [] };
+  if (last.missed) return { w: Math.max(step, w - step), why: '지난번에 횟수를 못 채워 한 단계 내려요', missing: [] };
+  if (last.feel === 'easy' && feel !== 'tired') {
+    if (step / w <= .1 + 1e-9) return { w: w + step, why: '지난번에 쉬웠다고 해서 한 단계 올려요', missing: [] };
+    if (last.easyRun >= 2) return { w: w + step, why: '두 번 연속 쉬웠다고 해서 한 단계 올려요', missing: [] };
+    return { w, why: '이번에도 쉬우면 다음에 올려요', missing: [] };
   }
   return { w, why: '지난번과 같은 무게예요', missing: [] };
 }
 
-/* A skipped rating is neutral. Only a confirmed easy ramp advances to the planned load. */
+/* The next set of the same workout. After the light first set the planned weight follows, unless it was hard. */
 export function afterSet(item, index, feel, EX, missed = false) {
   const set = item.sets[index], step = stepOf(item.id, item.unit, EX);
-  if (set.ramp) return feel === 'easy' && !missed ? Math.max(set.w, item.goalW) : set.w;
-  if (feel === 'hard' || missed) return Math.max(step, set.w - step);
-  return set.w;
+  // Fewer repetitions on purpose, but easy: that is no reason to go down
+  if (missed && feel !== 'easy') return Math.max(step, set.w - step);
+  if (set.ramp) return feel === 'hard' ? set.w : Math.max(set.w, item.goalW);
+  if (feel === 'hard') return Math.max(step, set.w - step);
+  // A step of more than 10 % is too much within one workout
+  return feel === 'easy' && !missed && step / set.w <= .1 + 1e-9 ? set.w + step : set.w;
 }
 
 /* ---------- plan ---------- */
@@ -130,7 +130,7 @@ export function makeItem(id, base, ctx, feel, fresh) {
   it.unit = (p.units || {})[id] || p.unit || 'kg';
   const last = lifts[id];
   let a = { w: null, why: '', missing: [] };
-  if (weighted(id, EX)) a = last ? nextWeight(id, last, it.unit, feel, EX, now, p) : firstWeight(id, p, it.unit, EX, new Date(now).getFullYear());
+  if (weighted(id, EX)) a = last ? nextWeight(id, last, it.unit, feel, EX, now, p, Math.max(last.at, ...(ctx.sessions || []).map(s => s.at))) : firstWeight(id, p, it.unit, EX, new Date(now).getFullYear());
   Object.assign(it, { goalW: a.w, why: a.why, missing: a.missing, ramp: a.w != null && (!last || !!fresh || !!a.returning) });
   it.sets = Array.from({ length: base.count }, (_, i) => i === 0 && it.ramp
     ? { reps: 10, w: snap(a.w / 2, id, it.unit, EX), ramp: true } : { reps: base.reps, w: a.w });
@@ -186,6 +186,13 @@ export function replaceItem(plan, k, it, ctx) {
   if (diff) it.prep += diff;
   return next;
 }
+/* Another number of repetitions or seconds for sets of item k. A part that is still to come takes up the difference. */
+export function resizeItem(plan, k, change, ctx) {
+  const it = plan.items[k], before = itemTime(it, ctx.speed, ctx.EX);
+  change(it);
+  const later = plan.order.indexOf('cardio') > plan.order.indexOf('items') && plan.cardio.dur >= 1 ? plan.cardio : plan.cool[0];
+  if (later) later.dur += Math.max(before - itemTime(it, ctx.speed, ctx.EX), Math.min(0, 20 - later.dur));
+}
 /* Another move in place of item k. Null when nothing fits. */
 export function swapItem(plan, k, ctx) {
   const { EX, profile } = ctx, old = plan.items[k], tried = old.tried || [old.id], used = plan.items.map(i => i.id);
@@ -196,6 +203,13 @@ export function swapItem(plan, k, ctx) {
   const { slot, main, count, reps, rest, prep } = old, it = makeItem(id, { slot, main, count, reps, rest, prep }, ctx, plan.feel);
   it.tried = [...tried, id];
   return replaceItem(plan, k, it, ctx);
+}
+/* Item k and the one after it change places, for a machine that is taken */
+export function laterItem(plan, k) {
+  if (k + 1 >= plan.items.length) return null;
+  const items = plan.items.slice(), a = items[k], b = items[k + 1];
+  items[k] = { ...b, prep: a.prep }; items[k + 1] = { ...a, prep: b.prep };
+  return { ...plan, items };
 }
 /* The same move on a machine used for the first time: starts with a light set again */
 export function freshItem(plan, k, ctx) {

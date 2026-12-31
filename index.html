@@ -33,25 +33,34 @@
     <svg id="pFig" viewBox="0 0 100 100" fill="none" stroke="currentColor" stroke-linecap="round" aria-hidden="true"></svg>
     <div id="pNum" class="p-num">0</div>
   </div>
-  <div id="pWord" class="p-word"></div>
+  <div class="p-words"><div id="pWord" class="p-word"></div><button type="button" data-p="equipment" id="pEquipment">기구 설정</button></div>
   <div id="pPips" class="p-pips" aria-hidden="true"></div>
   <p id="pLine" class="p-line" aria-live="off"></p>
   <div class="p-strip" id="pStrip">
-    <div class="p-tabs">
-      <span id="pPrompt"></span>
-      <button type="button" data-p="equipment" id="pEquipment">기구 설정</button>
+    <span class="p-lab" id="pDone">방금 한 세트</span>
+    <div class="p-steps" id="rowDone">
+      <div class="step" id="stepD">
+        <button type="button" data-p="d-" aria-label="한 횟수 줄이기">−</button>
+        <div class="val"><b id="vD"></b><span id="vD2"></span></div>
+        <button type="button" data-p="d+" aria-label="한 횟수 늘리기">+</button>
+      </div>
+      <div class="p-feel" id="pFeel">
+        <button type="button" data-p="feel-easy" aria-pressed="false">쉬웠어요</button>
+        <button type="button" data-p="feel-hard" aria-pressed="false">힘들었어요</button>
+      </div>
     </div>
+    <span class="p-lab" id="pPrompt"></span>
     <div class="p-steps">
       <div class="step" id="stepW">
         <button type="button" data-p="w-" aria-label="무게 내리기">−</button>
-        <div class="val"><b id="vW"></b><span id="vW2"></span></div>
+        <button type="button" class="val" data-p="type" aria-label="무게 직접 적기"><b id="vW"></b><span id="vW2"></span></button>
         <button type="button" data-p="w+" aria-label="무게 올리기">+</button>
       </div>
-      <div class="step" id="stepR"><div class="val"><b id="vR"></b><span id="vR2"></span></div></div>
-    </div>
-    <div class="p-three" id="pFeel">
-      <button type="button" data-p="feel-easy" aria-pressed="false">방금 세트 쉬웠어요</button>
-      <button type="button" data-p="feel-hard" aria-pressed="false">방금 세트 힘들었어요</button>
+      <div class="step" id="stepR">
+        <button type="button" data-p="r-" aria-label="횟수 줄이기">−</button>
+        <div class="val"><b id="vR"></b><span id="vR2"></span></div>
+        <button type="button" data-p="r+" aria-label="횟수 늘리기">+</button>
+      </div>
     </div>
   </div>
   <div class="p-bar" id="pBar"><button type="button" data-p="back">이전</button><button type="button" data-p="pause" class="strong">일시정지</button><button type="button" data-p="next">다음</button></div>

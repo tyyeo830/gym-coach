@@ -128,9 +128,10 @@ function today() {
   const parts = {
     warm: li('준비운동', min(sum(plan.warm))), cardio: plan.cardio.dur ? li(EX[plan.cardio.id].name, min(plan.cardio.dur)) : '', cool: li('마무리 스트레칭', min(sum(plan.cool))),
     items: plan.items.map(it => li(EX[it.id].name, it.hold ? `${it.hold}초, ${it.sets.length}세트` : `${it.sets[it.sets.length - 1].reps}회, ${it.sets.length}세트`,
-      it.goalW == null ? '' : it.ramp && it.sets[0].w < it.goalW ? `1세트 ${weightText(it.sets[0].w, it.unit)}${EX[it.id].perHand ? ' (한 손)' : ''}. 쉬우면 2세트부터 ${weightText(it.goalW, it.unit)}` : `${weightText(it.goalW, it.unit)}${EX[it.id].perHand ? ' (한 손)' : ''}. ${it.why}.`)).join('')
+      it.goalW == null ? '' : it.ramp && it.sets[0].w < it.goalW ? `1세트 ${weightText(it.sets[0].w, it.unit)}${EX[it.id].perHand ? ' (한 손)' : ''}. 2세트부터 ${weightText(it.goalW, it.unit)}` : `${weightText(it.goalW, it.unit)}${EX[it.id].perHand ? ' (한 손)' : ''}. ${it.why}.`)).join('')
   };
   return `<h1>${p.name ? esc(p.name) + '님, ' : ''}오늘 운동할까요?</h1>
+    ${savedNote ? `<p class="note" style="margin:0 0 10px">${savedNote}</p>` : ''}
     ${S.running ? `<button type="button" class="main fire" data-act="resume">하던 운동 이어서 하기</button><button type="button" class="plain" data-act="drop">하던 운동 정리하기</button>` : ''}
     ${missing.length ? `<button type="button" class="card" data-act="settings"><b>빠진 정보: ${missing.join(', ')}</b><span>눌러서 적으면 첫 무게와 심박수를 더 잘 맞춰 드려요.</span></button>` : ''}
     <h2>오늘 몸 상태</h2>${opts('today.feel', [['tired', '피곤해요'], ['normal', '보통이에요'], ['fresh', '좋아요']], t.feel)}
@@ -225,7 +226,8 @@ const act = {
   settings() { tab = 'settings'; show(true); },
   async start() {
     if (S.running && !confirm('하던 운동이 남아 있어요. 새로 시작하면 하던 운동은 지금까지 한 만큼만 저장돼요. 새로 시작할까요?')) return;
-    if (S.running) dropRunning();
+    // What was just saved counts for the new plan
+    if (S.running) { dropRunning(); plan = buildPlan(S.today, ctx()); }
     player.start(plan);
   },
   resume() { player.resume(); },
@@ -263,6 +265,14 @@ function dropRunning() {
   const sets = Object.values(R.sets).map(({ asked, ...x }) => x);
   if (sets.length || R.cardio >= 60) addSession({ id: R.id, at: R.at, name: R.plan.name, focus: R.plan.focus, variant: R.plan.variant, minutes: R.plan.minutes, done: false, cardio: Math.round(R.cardio / 60), sets });
   keep();
+}
+/* Closed without an ending and left for three hours: nobody comes back to that set, so it goes into the records by itself */
+let savedNote = '';
+function closeOld() {
+  const R = S && S.running;
+  if (!R || !document.getElementById('player').hidden || Date.now() - (R.last || R.at) < 3 * 3600e3) return;
+  const n = S.sessions.length; dropRunning();
+  savedNote = S.sessions.length > n ? '지난번에 끝내지 않은 운동을 기록에 저장했어요.' : '';
 }
 function addSession(s) { S.sessions = S.sessions.filter(x => x.id !== s.id).concat(s); queue(S, 'session', s.id, s); }
 
@@ -323,7 +333,7 @@ view.addEventListener('submit', e => {
 tabs.addEventListener('click', e => { const b = e.target.closest('[data-tab]'); if (!b) return; tab = b.dataset.tab; open = null; show(true); });
 addEventListener('online', send);
 addEventListener('pageshow', e => { if (e.persisted) location.reload(); });
-document.addEventListener('visibilitychange', () => { if (!document.hidden) send(); });
+document.addEventListener('visibilitychange', () => { if (document.hidden) return; if (S && S.running && player) { closeOld(); if (!S.running) show(true); } send(); });
 
 /* ---------- start ---------- */
 /* Records of this member must have arrived once before the app opens; otherwise an empty profile could replace the one in the sheet */
@@ -347,6 +357,7 @@ async function startApp() {
     S, data, ctx, save: keep, profile: () => queue(S, 'profile', 'me', profileOut(S)),
     done(s) { if (s) { addSession(s); open = s.id; tab = 'history'; } keep(); show(true); send(); }
   });
+  closeOld();
   show(true);
   storeOffline();
 }
@@ -354,7 +365,7 @@ async function storeOffline() {
   if ('serviceWorker' in navigator) {
     try { await navigator.serviceWorker.register('sw.js'); await navigator.serviceWorker.ready; } catch (e) { return; }
     // Counting clips are kept on the phone from the first visit on; the rest is loaded with each session
-    const ids = Object.keys(data.voice).filter(id => /^(n-|w-|go$|rest-|ten-|done-|hold-)/.test(id));
+    const ids = Object.keys(data.voice).filter(id => /^(n-|w-|go$|rest-|ten-|done-|hold-|set-|feel|ramp|next-|kg-|lb-|weight-see|per-hand)/.test(id));
     for (const id of ids) { try { await fetch('voice/' + data.voice[id][0]); } catch (e) { break; } }
   }
 }
