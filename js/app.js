@@ -53,14 +53,14 @@ function profileForm() {
 function loginScreen(message = '') {
   tabs.hidden = true;
   view.innerHTML = `<h1>Gym Coach</h1>
-    <p class="lead">등록된 이메일을 적으면 바로 시작해요.</p>
+    <p class="lead">아이디를 적으면 바로 시작해요.</p>
     <form id="loginForm">
-      <div class="fields">${field('이메일', 'type="email" name="email" required maxlength="254" autocapitalize="none" spellcheck="false"', '', true)}</div>
+      <div class="fields">${field('아이디', 'type="text" name="userId" required maxlength="254" autocapitalize="none" autocorrect="off" spellcheck="false"', '', true)}</div>
       <label class="agree"><input type="checkbox" name="agree" required><span>운동 기록과 몸 정보를 관리자의 구글 시트에 저장하는 데 동의해요. 관리자는 기록을 볼 수 있어요. 삭제한 기록은 시트의 이전 버전에 남을 수 있어요.</span></label>
       <p class="note bad" id="loginNote" role="status"></p>
       <button class="main fire" type="submit" ${api.url ? '' : 'disabled'}>들어가기</button>
     </form>`;
-  document.getElementById('loginForm').elements.email.autocomplete = 'email';
+  document.getElementById('loginForm').elements.userId.autocomplete = 'username';
   document.getElementById('loginNote').textContent = api.url ? message : '로그인 서버 연결을 준비하고 있어요.';
 }
 
@@ -70,9 +70,9 @@ async function login(form) {
   button.disabled = true;
   note.textContent = '확인하는 중이에요.';
   try {
-    const a = await signIn(form.elements.email.value.trim().toLowerCase());
+    const a = await signIn(form.elements.userId.value.trim().toLowerCase());
     if (a.error) {
-      note.textContent = a.error === 'auth' ? '등록된 이메일이 아니에요. 관리자에게 등록을 부탁해 주세요.' : '잠시 뒤 다시 시도해 주세요.';
+      note.textContent = { auth: '등록된 아이디가 아니에요. 다시 확인하거나 관리자에게 등록을 부탁해 주세요.', locked: '틀린 아이디가 여러 번 들어와서 로그인을 잠시 막았어요. 한 시간 뒤에 다시 해 주세요.' }[a.error] || '잠시 뒤 다시 시도해 주세요.';
       return;
     }
     S = a.S;

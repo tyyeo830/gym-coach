@@ -33,7 +33,7 @@ function wipe(S) { try { localStorage.removeItem(KEY + S.member); } catch (e) {}
 export function restore() {
   try {
     const s = JSON.parse(localStorage.getItem(LOGIN) || 'null');
-    if (!s || !s.token || !s.email || !/^[A-Za-z0-9_-]{1,60}$/.test(s.member) || !(s.expires > Date.now())) return null;
+    if (!s || !s.token || !s.userId || !/^[A-Za-z0-9_-]{1,60}$/.test(s.member) || !(s.expires > Date.now())) return null;
     session = s;
     return load(s.member);
   } catch (e) { return null; }
@@ -76,13 +76,13 @@ async function call(body) {
     return await r.json();
   } finally { clearTimeout(timer); }
 }
-/* Gives {S}, or {error}: auth (address not registered) | busy | error */
-export async function signIn(email) {
+/* Gives {S}, or {error}: auth (id not registered) | locked (too many wrong ids) | busy | error */
+export async function signIn(userId) {
   if (session) throw new Error('Already signed in');
-  const a = await call({ action: 'login', email, consent: true });
-  if (!a.ok) return { error: ['auth', 'busy'].includes(a.error) ? a.error : 'error' };
+  const a = await call({ action: 'login', userId, consent: true });
+  if (!a.ok) return { error: ['auth', 'busy', 'locked'].includes(a.error) ? a.error : 'error' };
   if (typeof a.member !== 'string' || !/^[A-Za-z0-9_-]{1,60}$/.test(a.member) || !a.token || !(a.expires > Date.now())) return { error: 'error' };
-  remember({ email, token: a.token, member: a.member, expires: a.expires });
+  remember({ userId, token: a.token, member: a.member, expires: a.expires });
   const S = load(a.member);
   S.profile.name = a.name;
   save(S);
@@ -91,7 +91,7 @@ export async function signIn(email) {
 
 function authenticated(S, action, changes) {
   if (!online(S) || Date.now() >= session.expires) return { ok: false, error: 'auth' };
-  return call({ action, email: session.email, token: session.token, changes });
+  return call({ action, userId: session.userId, token: session.token, changes });
 }
 
 export async function signOut(S, erase = false) {
