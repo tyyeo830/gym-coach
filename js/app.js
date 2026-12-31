@@ -1,5 +1,5 @@
 /* Screens around the workout: joining, today, records, body and settings. */
-import { save, lifts, latest, queue, profileOut, online, sync, signIn, signOut, restore, forget, newId, api } from './store.js';
+import { save, lifts, latest, queue, profileOut, online, sync, signIn, signOut, restore, forget, lastUser, newId, api } from './store.js';
 import { buildPlan, FOCUS, GOALS, bothUnits, toKg, weighted } from './plan.js';
 import { weightText } from './session.js';
 import { createPlayer } from './player.js';
@@ -52,27 +52,51 @@ function profileForm() {
 /* Authentication precedes all local and remote record access. */
 function loginScreen(message = '') {
   tabs.hidden = true;
+  const pin = (label, name) => field(label, `type="password" name="${name}" inputmode="numeric" pattern="[0-9]{4,6}" maxlength="6" title="숫자 4~6자리" required`, '');
   view.innerHTML = `<h1>Gym Coach</h1>
-    <p class="lead">아이디를 적으면 바로 시작해요.</p>
+    <p class="lead">처음 한 번만 로그인하면 다음부터는 바로 열려요. 비밀번호는 첫 로그인 때 직접 정해요.</p>
     <form id="loginForm">
-      <div class="fields">${field('아이디', 'type="text" name="userId" required maxlength="254" autocapitalize="none" autocorrect="off" spellcheck="false"', '', true)}</div>
+      <div class="fields">${field('아이디', 'type="text" name="userId" required maxlength="254" autocapitalize="none" autocorrect="off" spellcheck="false"', lastUser(), true)}
+        ${pin('비밀번호 (숫자 4~6자리)', 'pin')}${pin('한 번 더', 'again')}</div>
       <label class="agree"><input type="checkbox" name="agree" required><span>운동 기록과 몸 정보를 관리자의 구글 시트에 저장하는 데 동의해요. 관리자는 기록을 볼 수 있어요. 삭제한 기록은 시트의 이전 버전에 남을 수 있어요.</span></label>
       <p class="note bad" id="loginNote" role="status"></p>
       <button class="main fire" type="submit" ${api.url ? '' : 'disabled'}>들어가기</button>
     </form>`;
-  document.getElementById('loginForm').elements.userId.autocomplete = 'username';
+  const { userId, pin: first, again } = document.getElementById('loginForm').elements;
+  userId.autocomplete = 'username';
+  first.autocomplete = 'current-password';
+  again.autocomplete = 'new-password';
+  chooseNew(false);
+  // Another id may already have its number
+  userId.oninput = () => chooseNew(false);
   document.getElementById('loginNote').textContent = api.url ? message : '로그인 서버 연결을 준비하고 있어요.';
+}
+/* The second field appears only at the very first sign-in, where the number is chosen */
+function chooseNew(on) {
+  const { again } = document.getElementById('loginForm').elements;
+  again.disabled = !on;
+  again.closest('label').hidden = !on;
+  if (!on) again.value = '';
 }
 
 async function login(form) {
   const note = document.getElementById('loginNote'), button = form.querySelector('button');
-  if (button.disabled || !form.elements.agree.checked) return;
+  const { userId, pin, again, agree } = form.elements, create = !again.disabled;
+  if (button.disabled || !agree.checked) return;
+  if (create && again.value !== pin.value) { note.textContent = '두 번호가 달라요. 다시 적어 주세요.'; again.value = ''; return again.focus(); }
   button.disabled = true;
   note.textContent = '확인하는 중이에요.';
   try {
-    const a = await signIn(form.elements.userId.value.trim().toLowerCase());
+    const a = await signIn(userId.value.trim().toLowerCase(), pin.value, create);
     if (a.error) {
-      note.textContent = { auth: '등록된 아이디가 아니에요. 다시 확인하거나 관리자에게 등록을 부탁해 주세요.', locked: '틀린 아이디가 여러 번 들어와서 로그인을 잠시 막았어요. 한 시간 뒤에 다시 해 주세요.' }[a.error] || '잠시 뒤 다시 시도해 주세요.';
+      note.textContent = {
+        auth: '아이디나 비밀번호가 달라요. 다시 확인해 주세요.',
+        new: '처음 로그인하시네요. 이 번호를 쓰려면 한 번 더 적어 주세요.',
+        weak: '너무 쉬운 번호예요. 다른 번호로 정해 주세요.',
+        locked: '여러 번 틀려서 로그인을 잠시 막았어요. 나중에 다시 하거나 관리자에게 말해 주세요.'
+      }[a.error] || '잠시 뒤 다시 시도해 주세요.';
+      chooseNew(a.error === 'new');
+      if (a.error === 'new') again.focus(); else pin.value = '';
       return;
     }
     S = a.S;

@@ -2,12 +2,14 @@
 import { API_URL } from './config.js';
 import { toKg } from './plan.js';
 
-const KEY = 'gymcoach.v3.', LOGIN = 'gymcoach.login';
+const KEY = 'gymcoach.v3.', LOGIN = 'gymcoach.login', USER = 'gymcoach.user';
 // The phone stays signed in, so the app opens without a connection and an interrupted workout can go on.
 // Each member has a separate device queue.
 let session = null;
 function remember(s) { session = s; try { if (s) localStorage.setItem(LOGIN, JSON.stringify(s)); else localStorage.removeItem(LOGIN); } catch (e) {} }
 export const forget = () => remember(null);
+/* The id used last on this phone. The PIN itself is never stored. */
+export const lastUser = () => { try { return localStorage.getItem(USER) || ''; } catch (e) { return ''; } };
 export const api = { url: API_URL };
 export const newId = () => (crypto.randomUUID ? crypto.randomUUID() : Date.now().toString(36) + Math.random().toString(36).slice(2, 12));
 export const blank = () => ({
@@ -76,12 +78,13 @@ async function call(body) {
     return await r.json();
   } finally { clearTimeout(timer); }
 }
-/* Gives {S}, or {error}: auth (id not registered) | locked (too many wrong ids) | busy | error */
-export async function signIn(userId) {
+/* Gives {S}, or {error}: auth (wrong id or PIN) | new (no PIN chosen yet) | weak | locked | busy | error */
+export async function signIn(userId, pin, create) {
   if (session) throw new Error('Already signed in');
-  const a = await call({ action: 'login', userId, consent: true });
-  if (!a.ok) return { error: ['auth', 'busy', 'locked'].includes(a.error) ? a.error : 'error' };
+  const a = await call({ action: 'login', userId, pin, create, consent: true });
+  if (!a.ok) return { error: ['auth', 'busy', 'locked', 'new', 'weak'].includes(a.error) ? a.error : 'error' };
   if (typeof a.member !== 'string' || !/^[A-Za-z0-9_-]{1,60}$/.test(a.member) || !a.token || !(a.expires > Date.now())) return { error: 'error' };
+  try { localStorage.setItem(USER, userId); } catch (e) {}
   remember({ userId, token: a.token, member: a.member, expires: a.expires });
   const S = load(a.member);
   S.profile.name = a.name;
@@ -113,6 +116,7 @@ export function sync(S) {
       const sent = S.outbox.slice(), a = await authenticated(S, 'sync', sent.map(({ type, id, data }) => ({ type, id, data })));
       if (!a || !a.ok) return a && ['auth', 'busy'].includes(a.error) ? a.error : 'error';
       if (!online(S) || a.member !== S.member) return 'auth';
+      if (a.expires > session.expires) remember({ ...session, expires: a.expires });
       const gone = new Set(sent.map(o => o.n));
       S.outbox = S.outbox.filter(o => !gone.has(o.n));
       const merge = (list, type) => {
