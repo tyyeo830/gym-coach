@@ -25,6 +25,8 @@ async function send() {
     forget(); S = null;
     return loginScreen('로그인 기간이 끝났어요. 다시 로그인하면 기록이 그대로 이어져요.');
   }
+  // A record made while another sync was under way was not part of it: send it now
+  if (!why && S.outbox.length) return send();
   syncNote = { offline: '인터넷이 되면 자동으로 보내요.', busy: '잠시 뒤에 다시 보내요.', error: '시트에 저장하지 못했어요. 잠시 뒤에 다시 보내요.' }[why] || '';
   // Never redraw under someone's fingers
   if (!view.contains(document.activeElement) && !open && document.getElementById('player').hidden) show();
@@ -166,7 +168,8 @@ function body() {
   const list = S.body.slice().sort((a, b) => a.date < b.date ? 1 : -1), e = list.find(x => x.id === open), pts = list.filter(x => x[graphBody] != null).map(x => ({ t: Date.parse(x.date + 'T12:00'), y: x[graphBody] })).reverse();
   return `<h1>내 몸</h1><p class="lead">아는 것만 적으면 돼요. 새로 적어도 예전 기록은 그대로 남아요.</p>
     <form id="bodyForm"><div class="fields">${field('날짜', `name="date" type="date" max="${day(Date.now())}"`, e ? e.date : day(Date.now()))}
-      ${Object.entries(NAMES).map(([k, [n, u]]) => field(`${n} (${u})`, `name="${k}" type="text" inputmode="decimal"`, e && e[k] != null ? e[k] : '')).join('')}</div>
+      ${Object.entries(NAMES).map(([k, [n, u]]) => field(`${n} (${u})`, `name="${k}" type="text" inputmode="decimal"`, (e ? e[k] : latest(S.body, k)) ?? '')).join('')}</div>
+      ${!e && list.length ? '<p class="note">지난번 값이 들어 있어요. 바뀐 것만 고치고, 이번에 재지 않은 것은 지우세요.</p>' : ''}
       <p class="note bad" id="bodyNote" role="status"></p><button class="main">${e ? '고친 내용 저장' : '저장'}</button>${e ? '<button type="button" class="plain" data-act="close">그만두기</button>' : ''}</form>
     ${list.length ? `<h2>변화</h2>${opts('graphBody', Object.entries(NAMES).map(([k, [n]]) => [k, n]), graphBody, 3)}${chart(pts, v => (Math.round(v * 10) / 10) + ' ' + NAMES[graphBody][1])}<h2>지난 기록</h2>` : ''}
     ${list.map(x => `<div class="card"><div class="row"><b>${niceDay(x.date + 'T12:00')}</b><span><button type="button" class="link" data-act="open" data-val="${x.id}">고치기</button><button type="button" class="link bad" data-act="delBody" data-val="${x.id}">지우기</button></span></div><span>${Object.entries(NAMES).filter(([k]) => x[k] != null).map(([k, [n, u]]) => `${n} ${x[k]} ${u}`).join(', ')}</span></div>`).join('')}`;
@@ -296,13 +299,17 @@ view.addEventListener('change', e => {
     queue(S, 'session', s.id, s); keep();
   }
 });
+// A tap on a filled field selects the old value, so typing replaces it
+view.addEventListener('focusin', e => { if (e.target.closest('#bodyForm') && e.target.type === 'text') e.target.select(); });
 view.addEventListener('submit', e => {
   e.preventDefault();
   if (e.target.id === 'loginForm') return login(e.target);
   if (!S) return;
   const f = new FormData(e.target);
   if (e.target.id === 'bodyForm') {
-    const x = { id: open || newId(), date: f.get('date') }, note = document.getElementById('bodyNote');
+    // The form starts with the last values, so saving again today changes today's entry instead of adding a copy
+    const date = f.get('date'), today = date === day(Date.now()) && S.body.find(y => y.date === date);
+    const x = { id: open || (today ? today.id : newId()), date }, note = document.getElementById('bodyNote');
     for (const k in NAMES) { const raw = String(f.get(k)).trim(); if (!raw) continue; const v = parse(raw), r = RANGE[k]; if (v == null || v < r[0] || v > r[1]) { note.textContent = `${NAMES[k][0]}: ${r[0]}에서 ${r[1]} 사이로 적어 주세요.`; return; } x[k] = v; }
     if (!x.date || !Object.keys(NAMES).some(k => x[k] != null)) { note.textContent = '날짜와 숫자를 하나 이상 적어 주세요.'; return; }
     S.body = S.body.filter(y => y.id !== x.id).concat(x); queue(S, 'body', x.id, x); keep(); open = null; show(true); send();

@@ -99,16 +99,23 @@ export function createPlayer(o) {
   /* What a segment leaves behind when it ends or is skipped at `p` */
   function finish(s, p) {
     if (s.kind === 'cardio') R.cardio += p;
-    if (s.kind !== 'reps' && s.kind !== 'hold') return;
-    const it = R.plan.items[s.item], set = it.sets[s.set], full = p >= s.dur - 1.5;
-    const reps = it.hold ? 0 : full ? set.reps : s.beats.filter(b => b.t + b.sec <= p + .3 && b.sec && b === lastOf(s, b.rep)).length;
-    const hold = it.hold ? Math.min(it.hold, Math.round(p)) : 0;
-    if (!reps && hold < 5) return;
+    const m = measure(s, p);
+    if (!m) return;
+    const { reps, hold } = m, it = R.plan.items[s.item], set = it.sets[s.set];
     const old = R.sets[key(s.item, s.set)];
     R.sets[key(s.item, s.set)] = { id: old ? old.id : newId(), ex: it.id, n: s.set + 1, w: set.w, unit: it.unit || null, reps, goal: set.reps, hold, feel: 'ok', asked: false, ramp: !!set.ramp };
     carry(s.item, s.set);
   }
   const lastOf = (s, rep) => s.beats.filter(b => b.rep === rep).pop();
+  /* What was done of a set by second `p`; null when there is nothing to record */
+  function measure(s, p) {
+    if (s.kind !== 'reps' && s.kind !== 'hold') return null;
+    const it = R.plan.items[s.item], full = p >= s.dur - 1.5;
+    const reps = it.hold ? 0 : full ? it.sets[s.set].reps : s.beats.filter(b => b.t + b.sec <= p + .3 && b.sec && b === lastOf(s, b.rep)).length;
+    const hold = it.hold ? Math.min(it.hold, Math.round(p)) : 0;
+    return reps || hold >= 5 ? { reps, hold } : null;
+  }
+  const worthSaving = () => !!(Object.keys(R.sets).length || measure(seg(), R.pos) || R.cardio + (seg().kind === 'cardio' ? R.pos : 0) >= 60);
   /* The weight of the sets that follow set i */
   function carry(k, i) {
     const it = R.plan.items[k], rec = R.sets[key(k, i)];
@@ -138,6 +145,8 @@ export function createPlayer(o) {
   });
 
   function stop() {
+    // Never promise to save when there is nothing to save
+    if (!worthSaving()) return ask('아직 저장할 기록이 없어요', '한 번이라도 끝까지 해야 기록이 남아요. 준비운동과 바로 건너뛴 세트는 기록되지 않아요.', [['기록 없이 끝내기', () => end(false)], ['계속하기', go]]);
     ask('오늘은 여기까지 할까요?', '지금까지 한 세트는 기록에 저장돼요.', [['저장하고 끝내기', () => { finish(seg(), R.pos); end(false); }], ['계속하기', go]]);
   }
   function end(done) {
