@@ -1,3 +1,7 @@
+const wait = ms => new Promise(r => setTimeout(r, ms));
+// On some iOS versions these calls never answer, so nothing waits for them forever
+const soon = (p, ms) => Promise.race([Promise.resolve(p).catch(() => {}), wait(ms)]);
+
 /* Plays one session on the audio clock: spoken clips and small beats. Everything is scheduled ahead, so a busy
    screen cannot delay a count. The user's music keeps playing in "mix" mode. */
 export class Coach {
@@ -17,9 +21,22 @@ export class Coach {
       this.out = ctx.createGain(); this.out.connect(ctx.destination);
       ctx.onstatechange = () => { if (this.ctx === ctx && this.onstate) this.onstate(ctx.state); };
     }
-    // resume() can hang on some iOS versions, so do not wait for it forever
-    await Promise.race([this.ctx.resume().catch(() => {}), new Promise(r => setTimeout(r, 1500))]);
-    return !!this.ctx && this.ctx.state === 'running';
+    const ctx = this.ctx;
+    await soon(ctx.resume(), 1500);
+    if (await this.alive()) return true;
+    if (this.ctx !== ctx) return false;
+    // Switching it off and on again wakes a clock that stands still
+    await soon(ctx.suspend(), 500); await soon(ctx.resume(), 1000);
+    return this.alive();
+  }
+  /* iOS can say "running" while the clock stands still after another app was in front (WebKit bugs 263627, 202846, 276687).
+     Only a clock that moves counts. */
+  async alive(ms = 500) {
+    const ctx = this.ctx;
+    if (!ctx || ctx.state !== 'running') return false;
+    const from = ctx.currentTime;
+    for (let t = 0; t < ms && ctx === this.ctx; t += 50) { await wait(50); if (ctx === this.ctx && ctx.currentTime > from) return true; }
+    return false;
   }
   /* After the app was in the background, sound can stay silent although it "runs": start a new one.
      The new one is made first, still inside the tap. */
@@ -38,7 +55,7 @@ export class Coach {
     let done = 0, bad = 0;
     const worker = async () => {
       for (let id = ids.pop(); id; id = ids.pop()) {
-        try { const r = await fetch(this.base + this.voice[id][0]); if (!r.ok) throw new Error(r.status); this.raw.set(id, await r.arrayBuffer()); } catch (e) { bad++; }
+        try { const stop = new AbortController(), t = setTimeout(() => stop.abort(), 15000), r = await fetch(this.base + this.voice[id][0], { signal: stop.signal }).finally(() => clearTimeout(t)); if (!r.ok) throw new Error(r.status); this.raw.set(id, await r.arrayBuffer()); } catch (e) { bad++; }
         if (progress) progress(++done, all);
       }
     };
@@ -50,11 +67,12 @@ export class Coach {
     const want = new Set(segs.filter(Boolean).flatMap(s => s.clips.map(c => c.id))), ctx = this.ctx;
     if (!ctx) return;
     for (const id of [...this.bufs.keys()]) if (!want.has(id)) this.bufs.delete(id);
-    await Promise.all([...want].filter(id => this.raw.has(id) && !this.bufs.has(id)).map(id => new Promise(ok => {
+    // A loudspeaker that is dead may never answer: then the workout goes on without these clips
+    await soon(Promise.all([...want].filter(id => this.raw.has(id) && !this.bufs.has(id)).map(id => new Promise(ok => {
       const end = b => { if (b && ctx === this.ctx) this.bufs.set(id, b); ok(); };
       const p = ctx.decodeAudioData(this.raw.get(id).slice(0), end, () => end(null));
       if (p && p.catch) p.catch(() => end(null));
-    })));
+    }))), 5000);
   }
 
   keep(node) { this.nodes.add(node); node.onended = () => this.nodes.delete(node); }

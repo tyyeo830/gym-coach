@@ -15,7 +15,7 @@ export const newId = () => (crypto.randomUUID ? crypto.randomUUID() : Date.now()
 export const blank = () => ({
   v: 2, ready: false,
   profile: { name: '', experience: '', goal: 'recomp', sex: '', birthYear: null, height: null, cardio: 'treadmill', unit: 'kg', limits: {}, known: {}, units: {}, without: [] },
-  settings: { speed: 'normal', sound: 'coach', beats: true },
+  settings: { speed: 'normal', sound: 'coach', beats: true, talk: 'often' },
   today: { minutes: 45, feel: 'normal', focus: 'auto' },
   sessions: [], body: [], heard: {}, running: null, member: '', outbox: [], syncedAt: 0
 });

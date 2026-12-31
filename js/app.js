@@ -13,7 +13,7 @@ const day = t => { const d = new Date(t); return `${d.getFullYear()}-${String(d.
 const niceDay = t => new Date(t).toLocaleDateString('ko-KR', { month: 'long', day: 'numeric', weekday: 'short' });
 let EX, data, player, tab = 'today', open = null, graphEx = null, graphBody = 'weight', plan = null, syncNote = '';
 
-const ctx = () => ({ profile: { ...S.profile, weight: latest(S.body, 'weight'), restHr: latest(S.body, 'rhr') }, lifts: lifts(S.sessions), sessions: S.sessions, speed: S.settings.speed, EX, now: Date.now() });
+const ctx = () => ({ profile: { ...S.profile, weight: latest(S.body, 'weight'), muscle: latest(S.body, 'muscle'), restHr: latest(S.body, 'rhr') }, lifts: lifts(S.sessions), sessions: S.sessions, speed: S.settings.speed, EX, now: Date.now() });
 const keep = () => { if (!save(S)) alert('이 휴대폰에 저장할 수 없어요. 저장 공간이나 사파리의 개인정보 보호 모드를 확인해 주세요.'); };
 const saveProfile = () => { queue(S, 'profile', 'me', profileOut(S)); keep(); };
 async function send() {
@@ -134,7 +134,7 @@ function today() {
     ${savedNote ? `<p class="note" style="margin:0 0 10px">${savedNote}</p>` : ''}
     ${S.running ? `<button type="button" class="main fire" data-act="resume">하던 운동 이어서 하기</button><button type="button" class="plain" data-act="drop">하던 운동 정리하기</button>` : ''}
     ${missing.length ? `<button type="button" class="card" data-act="settings"><b>빠진 정보: ${missing.join(', ')}</b><span>눌러서 적으면 첫 무게와 심박수를 더 잘 맞춰 드려요.</span></button>` : ''}
-    <h2>오늘 몸 상태</h2>${opts('today.feel', [['tired', '피곤해요'], ['normal', '보통이에요'], ['fresh', '좋아요']], t.feel)}
+    <h2>오늘 몸 상태</h2>${opts('today.feel', [['tired', '피곤해요', '세트만 줄여요'], ['normal', '보통이에요', '계획대로'], ['fresh', '좋아요', '계획대로']], t.feel)}
     <h2>운동 시간</h2>${opts('today.minutes', [20, 30, 45, 60, 75, 90].map(m => [m, m + '분']), t.minutes, 3)}
     <h2>운동 부위</h2>${opts('today.focus', [['auto', '추천'], ['full', '전신'], ['upper', '상체'], ['lower', '하체'], ['cardio', '유산소']], t.focus, 5)}
     <h2>${esc(plan.name)}, ${plan.minutes}분</h2>${plan.why ? `<p class="note" style="margin:0 0 8px">${plan.why}</p>` : ''}<ul class="plan">${plan.order.map(k => parts[k]).join('')}</ul>
@@ -184,6 +184,7 @@ function settings() {
     <button type="button" class="plain" data-act="sync">지금 맞추기</button>
     <h2>세는 속도</h2>${opts('settings.speed', [['slow', '천천히'], ['normal', '보통'], ['fast', '빠르게']], s.speed)}
     <h2>소리</h2>${opts('settings.sound', [['mix', '음악과 함께', '듣던 음악이 계속 나와요'], ['coach', '코치 우선', '음악이 멈출 수 있어요']], s.sound)}
+    <h2>코치의 운동과 건강 이야기</h2>${opts('settings.talk', [['often', '자주', '15초에 한 번쯤'], ['some', '가끔', '40초에 한 번쯤']], s.talk)}
     <h2>톡톡 박자</h2>${opts('settings.beats', [[true, '켜기'], [false, '끄기']], s.beats)}
     ${profileForm()}
     <h2>이미 아는 무게</h2><p class="note" style="margin:0 0 8px">평소 들던 무게를 적으면 첫 무게를 더 정확하게 잡아요.</p>

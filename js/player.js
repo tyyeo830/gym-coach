@@ -1,9 +1,9 @@
 /* The workout screen: runs the segments on the audio clock and collects the sets. */
 import { Coach } from './audio.js';
 import { buildSegments, linePicker, weightText, updateReadyWeight, updateRestWeight, speakNow, nextClip } from './session.js';
-import { afterSet, resizeItem, laterItem, swapItem, freshItem, makeItem, stepOf, snap, toKg, fromKg, bothUnits, heartZone } from './plan.js';
+import { afterSet, retune, strengthOf, resizeItem, laterItem, swapItem, freshItem, makeItem, stepOf, snap, toKg, fromKg, bothUnits, heartZone } from './plan.js';
 import { drawRep, drawLoop } from './figure.js';
-import { newId } from './store.js';
+import { newId, lifts } from './store.js';
 
 const $ = id => document.getElementById(id);
 const clock = s => { s = Math.max(0, Math.ceil(s)); return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0'); };
@@ -17,17 +17,45 @@ export function createPlayer(o) {
   let R = null;            // the running session, saved with the records: {id, at, plan, i, pos, sets, cardio}
   let segs = [], after = []; // `after[i]`: seconds that follow segment i
   let playing = false, paused = false, t0 = 0, sound = false, token = 0, planned = -1, lineAt = null, lock = null, left = false, savedAt = 0, saidAt = 0, from0 = 0;
+  let lost = false, mending = false, stuck = 0, heardAt = -1, mendedAt = -1e9; // looking after a loudspeaker that died
   const now = () => sound ? coach.now : performance.now() / 1000;
   const pos = () => playing ? now() - t0 : R.pos;
   const seg = () => segs[R.i];
   const key = (k, i) => k + '-' + i;
   coach.onstate = s => { if (playing && sound && s !== 'running') pause('전화나 다른 앱 때문에 소리가 멈췄어요.'); };
 
+  /* The screen follows the clock of the loudspeaker. When that clock stands still, the workout goes on by the clock of the
+     phone, and the sound is started anew: once by itself, after that with every tap. */
+  function watch() {
+    if (!playing || !sound) { stuck = 0; return; }
+    const t = coach.now;
+    if (t !== heardAt) { heardAt = t; stuck = 0; return; }
+    if (++stuck < 5) return;
+    stuck = 0;
+    const p = pos(); lost = true; sound = false; t0 = now() - p; lineAt = null;
+    if (performance.now() - mendedAt > 60000) mend();
+  }
+  async function mend() {
+    if (mending || !lost) return;
+    mending = true; mendedAt = performance.now();
+    const ok = await coach.renew(S.settings.sound);
+    mending = false;
+    if (!ok || !R || el.hidden || !lost) return;
+    lost = false; lineAt = null;
+    if (!playing) return;
+    if (seg().kind === 'reps' || seg().kind === 'hold') { sound = true; return play(R.i, pos()); }
+    // Everywhere else the time simply goes on, now with sound
+    const my = token, s = seg();
+    await coach.decode([s, segs[R.i + 1], { clips: [{ id: 'go' }] }]);
+    if (my !== token || !playing || lost) return;
+    const p = pos(); sound = true; t0 = now() - p; planned = R.i; coach.schedule(seg(), t0, Math.max(0, p));
+  }
+
   /* A pause leaves the whole screen in view, so the weight and the form can be read while the equipment is moved */
   function setPaused(on) { paused = on; $('pBar').hidden = on; $('pHold').hidden = !on; }
 
   /* ---------- building ---------- */
-  const segments = () => buildSegments(R.plan, { EX, speed: S.settings.speed, clips: data.clips, voice: data.voice, pick: linePicker(data.lines, S.heard, data.voice) });
+  const segments = () => buildSegments(R.plan, { EX, speed: S.settings.speed, clips: data.clips, voice: data.voice, pick: linePicker(data.lines, S.heard, data.voice), talk: S.settings.talk });
   function use(list) {
     segs = list; after = []; let sum = 0;
     for (let i = segs.length - 1; i >= 0; i--) { after[i] = sum; sum += segs[i].dur; }
@@ -83,7 +111,7 @@ export function createPlayer(o) {
     // Sound has to be switched on inside the tap, so this comes before everything that waits
     const ready = coach.unlock(S.settings.sound);
     build();
-    R.i = Math.min(R.i, segs.length - 1); left = false; playing = false;
+    R.i = Math.min(R.i, segs.length - 1); left = false; playing = false; lost = false;
     document.body.style.overflow = 'hidden'; el.hidden = false; $('pAsk').hidden = true;
     awake(); strip(); draw(R.pos);
     ask('목소리를 준비하고 있어요', '잠깐이면 돼요.', [['나가기', quit]]);
@@ -139,7 +167,7 @@ export function createPlayer(o) {
     raf = requestAnimationFrame(frame);
   }
   // Keeps the order of things right even when the screen is not drawn
-  const timer = setInterval(() => { if (playing) advance(); }, 250);
+  const timer = setInterval(() => { watch(); if (playing) advance(); }, 250);
 
   /* What a segment leaves behind when it ends or is skipped at `p` */
   function finish(s, p) {
@@ -166,9 +194,23 @@ export function createPlayer(o) {
     const it = R.plan.items[k], rec = R.sets[key(k, i)];
     if (!rec || rec.w == null) return;
     const sets = it.sets.slice(); sets[i] = { ...sets[i], w: rec.w };
-    const w = afterSet({ ...it, sets }, i, rec.feel, EX, rec.reps < rec.goal);
+    const w = afterSet({ ...it, sets }, i, rec.much ? 'light' : rec.feel, EX, rec.reps < rec.goal);
     for (let j = i + 1; j < it.sets.length; j++) if (!R.sets[key(k, j)] && !it.sets[j].manual) it.sets[j].w = w;
+    learn();
     remind();
+  }
+  /* The plan context, with what was lifted in this workout so far */
+  function ctx() {
+    const c = o.ctx(), all = { ...c.lifts, ...lifts([{ at: Date.now(), sets: Object.values(R.sets) }]) };
+    return { ...c, strength: strengthOf(all, c.profile, EX, new Date().getFullYear()) };
+  }
+  /* The first weights of exercises that are not announced yet follow what was lifted so far */
+  function learn() {
+    const c = ctx();
+    for (let i = R.i + 2; i < segs.length; i++) {
+      const s = segs[i], it = s.kind === 'ready' && R.plan.items[s.item];
+      if (it && !R.sets[key(s.item, 0)] && retune(it, c.strength, c)) { updateReadyWeight(s, it, data.voice, 0); if (sound) coach.load([s]); }
+    }
   }
 
   function pause(note = '') {
@@ -184,8 +226,11 @@ export function createPlayer(o) {
   async function go(i = R.i, from = R.pos) {
     if (typeof i !== 'number') { i = R.i; from = R.pos; }
     $('pAsk').hidden = true; awake();
-    const ok = coach.ctx && coach.ctx.state === 'running' && !go.renew ? Promise.resolve(true) : coach.renew(S.settings.sound);
-    go.renew = false; sound = await ok; play(i, from);
+    text($('pWord'), '소리를 켜고 있어요');
+    const my = ++token, fine = coach.ctx && coach.ctx.state === 'running' && !go.renew && !lost;
+    const ok = await (fine ? coach.alive().then(a => a || coach.renew(S.settings.sound)) : coach.renew(S.settings.sound));
+    if (my !== token || !R || el.hidden) return;
+    go.renew = false; sound = ok; lost = !ok; play(i, from);
   }
   let gone = 0;
   document.addEventListener('visibilitychange', () => {
@@ -206,7 +251,7 @@ export function createPlayer(o) {
   }
   const allDone = () => R.plan.items.every((it, k) => it.sets.every((x, i) => R.sets[key(k, i)]));
   function end(done) {
-    const p = R.plan, sets = Object.keys(R.sets).sort((a, b) => a.localeCompare(b, 'en', { numeric: true })).map(k => { const { asked, ...x } = R.sets[k]; return x; });
+    const p = R.plan, sets = Object.keys(R.sets).sort((a, b) => a.localeCompare(b, 'en', { numeric: true })).map(k => { const { asked, much, ...x } = R.sets[k]; return x; });
     const session = sets.length || R.cardio >= 60 ? { id: R.id, at: R.at, name: p.name, focus: p.focus, variant: p.variant, minutes: p.minutes, done, cardio: Math.round(R.cardio / 60), sets } : null;
     leave(); S.running = null; R = null;
     o.done(session);
@@ -267,11 +312,11 @@ export function createPlayer(o) {
       if (x.t >= saidAt && x.t <= t && x.line && !x.told) { x.told = true; if (t - x.t < 3) S.heard[x.line] = Date.now(); }
       if (x.text) c = x;
     }
-    const id = c ? c.id : 'cue';
+    const id = lost ? 'lost' : c ? c.id : 'cue';
     if (lineAt === id + R.i) return;
     lineAt = id + R.i;
-    let v = c ? c.text : s.cue;
-    if (s.kind === 'cardio' && (!c || c.id.startsWith('setup-'))) { const z = heartZone(o.ctx().profile, new Date().getFullYear()); v = z ? `심박수 ${z[0]}에서 ${z[1]} 사이로 편하게 가요.` : '말은 할 수 있지만 노래는 못 할 만큼의 속도예요.'; }
+    let v = lost ? '소리가 끊겨서 화면으로만 가고 있어요. 화면을 한 번 누르면 소리를 다시 켜요.' : c ? c.text : s.cue;
+    if (!lost && s.kind === 'cardio' && (!c || c.id.startsWith('setup-'))) { const z = heartZone(o.ctx().profile, new Date().getFullYear()); v = z ? `심박수 ${z[0]}에서 ${z[1]} 사이로 편하게 가요.` : '말은 할 수 있지만 노래는 못 할 만큼의 속도예요.'; }
     text($('pLine'), v || ''); $('pLine').classList.toggle('small', (v || '').length > 48);
   }
 
@@ -307,7 +352,7 @@ export function createPlayer(o) {
     if (rec) {
       text($('vD'), rec.hold ? rec.hold + '초' : rec.reps + '회');
       text($('vD2'), rec.w == null ? '맨몸' : bothUnits(rec.w, rec.unit).join(' · '));
-      for (const b of $('pFeel').children) b.setAttribute('aria-pressed', rec.asked && b.dataset.p === 'feel-' + rec.feel);
+      for (const b of $('pFeel').children) b.setAttribute('aria-pressed', rec.asked && b.dataset.p === 'feel-' + (rec.much ? 'light' : rec.feel));
     }
     text($('pTitle'), s.title); $('pTitle').style.fontSize = s.title.length > 13 ? '16px' : '';
     // A light first set: say what makes the weight go up
@@ -425,7 +470,7 @@ export function createPlayer(o) {
       const k = seg().item, it = R.plan.items[k], unit = it.unit === 'kg' ? 'lb' : 'kg';
       S.profile.units[it.id] = unit;
       const { slot, main, count, reps, rest, prep } = it;
-      const x = makeItem(it.id, { slot, main, count, reps, rest, prep }, o.ctx(), R.plan.feel, it.ramp);
+      const x = makeItem(it.id, { slot, main, count, reps, rest, prep }, ctx(), R.plan.feel, it.ramp);
       if (it.sets[0].manual) {
         const other = w => snap(fromKg(toKg(w, it.unit), unit), it.id, unit, EX);
         x.why = it.why; x.goalW = other(it.goalW);
@@ -440,13 +485,13 @@ export function createPlayer(o) {
       coach.load([seg()]).then(() => { if (R && R.plan.items[k] && !paused) play(R.i, R.pos); });
       strip();
     },
-    fresh: () => { const k = seg().item; R.plan = freshItem(R.plan, k, o.ctx()); rebuild(k); },
+    fresh: () => { const k = seg().item; R.plan = freshItem(R.plan, k, ctx()); rebuild(k); },
     swap: () => {
       const k = seg().item, it = R.plan.items[k], keep = R.pos = Math.max(0, pos());
       playing = false; token++; coach.silence();
       const swap = always => {
         if (always && !S.profile.without.includes(it.id)) { S.profile.without.push(it.id); o.profile(); }
-        const p = swapItem(R.plan, k, o.ctx());
+        const p = swapItem(R.plan, k, ctx());
         if (!p) return ask('바꿀 운동이 없어요', '이 운동은 건너뛰고 다음으로 가요.', [['다음 운동으로', () => skipItem(k)], ['그냥 하기', () => go(R.i, keep)]]);
         R.plan = p; awake(); rebuild(k);
       };
@@ -465,13 +510,13 @@ export function createPlayer(o) {
     pause: () => pause(), go: () => go(), stop: () => stop(),
     again: () => { const s = seg(), j = segs.findIndex(x => x.item === s.item && x.set === s.set && (x.kind === 'reps' || x.kind === 'hold')); go(j, 0); }
   };
-  for (const f of ['easy', 'hard']) act['feel-' + f] = () => {
+  for (const f of ['light', 'easy', 'hard']) act['feel-' + f] = () => {
     const s = previousSet();
     if (!s) return;
     const rec = R.sets[key(s.item, s.set)];
     if (!rec) return;
-    answer(s, () => { rec.feel = f; rec.asked = true; carry(s.item, s.set); },
-      (down, up, last) => last ? 'set-noted' : up ? 'set-up' : down ? rec.reps < rec.goal && f !== 'hard' ? 'set-missed' : 'set-down' : rec.w == null ? 'set-noted' : f === 'easy' ? 'set-same' : 'set-slow');
+    answer(s, () => { rec.feel = f === 'light' ? 'easy' : f; rec.much = f === 'light'; rec.asked = true; carry(s.item, s.set); },
+      (down, up, last) => last ? 'set-noted' : up ? f === 'light' && data.voice['set-jump'] ? 'set-jump' : 'set-up' : down ? rec.reps < rec.goal && f !== 'hard' ? 'set-missed' : 'set-down' : rec.w == null ? 'set-noted' : f !== 'hard' ? 'set-same' : 'set-slow');
   };
   function onward(run = play, from = 0) {
     if (R.i < segs.length - 1) return run(R.i + 1, from);
@@ -504,7 +549,7 @@ export function createPlayer(o) {
       ['안 하고 건너뛸게요', leave(0)], ['계속 할게요', () => go()]]);
   }
   function skipItem(k) { const j = segs.findIndex((x, i) => i > R.i && x.item !== k); go(j < 0 ? segs.length - 1 : j, 0); }
-  el.addEventListener('click', e => { const b = e.target.closest('[data-p]'); if (!b || !R || b.classList.contains('off')) return; act[b.dataset.p](); if (R) { strip(); o.save(); } });
+  el.addEventListener('click', e => { if (R && lost && playing) mend(); const b = e.target.closest('[data-p]'); if (!b || !R || b.classList.contains('off') || !act[b.dataset.p]) return; act[b.dataset.p](); if (R) { strip(); o.save(); } });
 
   // For the test page only: a look inside, and a jump in time
   return { start, resume, debug: { get state() { return { R, segs, playing, sound, pos: R ? pos() : 0 }; }, jump(sec) { t0 -= sec; coach.silence(); planned = R.i; if (sound) coach.schedule(seg(), t0, pos()); }, destroy() { clearInterval(timer); } } };

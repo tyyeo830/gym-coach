@@ -8,7 +8,7 @@ export const STROLL = { name: '가볍게 걷기', setup: '편하게 걸으면서
 export const moveOf = (id, EX) => EX[id] || STROLL;
 
 /* Numbers are spoken as words but read faster as digits */
-const SAID = { 'set-up': '좋아요. 그럼 무게를 올릴게요.', 'set-down': '알겠어요. 무게를 조금 내릴게요.', 'set-same': '좋아요. 같은 무게로 갈게요.', 'set-slow': '알겠어요. 같은 무게로 천천히 해 봐요.',
+const SAID = { 'set-jump': '그럼 무게를 확실하게 올려 볼게요.', 'set-up': '좋아요. 그럼 무게를 올릴게요.', 'set-down': '알겠어요. 무게를 조금 내릴게요.', 'set-same': '좋아요. 같은 무게로 갈게요.', 'set-slow': '알겠어요. 같은 무게로 천천히 해 봐요.',
   'set-missed': '횟수를 다 못 채워서 무게를 조금 내릴게요.', 'set-noted': '알겠어요. 다음번 무게를 정할 때 반영할게요.' };
 function shownText(id, said) {
   if (SAID[id]) return SAID[id];
@@ -61,14 +61,14 @@ export function updateRestWeight(segment, set, unit, voice) {
   if (!segment.clips.some(c => c.t < t + sec && c.t + c.sec > t)) segment.clips.push({ id, t, sec, text: shownText(id), line: null, reminder: true });
   segment.clips.sort((a, b) => a.t - b.t);
 }
-/* Says `ids` one after the other as soon as possible after second `at`. In a rest the coaching lines give way to it;
+/* Says `ids` one after the other as soon as possible after second `at`. Coaching lines and stories give way to it;
    the fixed cues never do. Returns whether it found a place. */
 export function speakNow(segment, ids, voice, at) {
   // An earlier answer that is not finished is out of date now
   segment.clips = segment.clips.filter(c => !c.answer || c.t + c.sec <= at);
   const said = ids.filter(id => id && voice[id]), rest = segment.kind === 'rest';
   if (!said.length) return false;
-  const total = said.reduce((a, id) => a + voice[id][1] + .3, 0), fixed = c => !rest || /^(ten-|rest-|go$)/.test(c.id);
+  const total = said.reduce((a, id) => a + voice[id][1] + .3, 0), fixed = c => !c.line && (!rest || /^(ten-|rest-|go$)/.test(c.id));
   const keep = segment.clips.filter(c => c.t + c.sec <= at || fixed(c)), go = segment.clips.find(c => c.id === 'go'), end = go ? go.t : segment.dur - .5;
   let t = at + .15;
   for (const c of keep.slice().sort((a, b) => a.t - b.t)) if (c.t < t + total && c.t + c.sec > t) t = c.t + c.sec + .3;
@@ -80,11 +80,14 @@ export function speakNow(segment, ids, voice, at) {
   return from;
 }
 
-/* Hands out lines: never the same one twice in a session, and those not heard for longest first */
+/* Hands out lines: never the same one twice in a session, and those not heard for longest first.
+   pick.talk() gives the next line of a talk: six lines on one subject, in order. A talk that was broken off goes on next time. */
 export function linePicker(lines, heard, voice, rnd = Math.random) {
-  const used = new Set();
-  return (kinds, ex) => {
-    const free = lines.filter(l => kinds.includes(l.kind) && (!ex || l.ex === ex) && !used.has(l.id) && (!voice || voice[l.id]));
+  const used = new Set(), ok = l => !used.has(l.id) && (!voice || voice[l.id]);
+  // `room`: the longest it may take, in seconds
+  const fits = (l, room) => !room || !voice || voice[l.id][1] <= room;
+  const pick = (kinds, ex, room) => {
+    const free = lines.filter(l => kinds.includes(l.kind) && (!ex || l.ex === ex) && ok(l) && fits(l, room));
     if (!free.length) return null;
     const fresh = free.filter(l => !heard[l.id]);
     const pool = fresh.length ? fresh : free.sort((a, b) => heard[a.id] - heard[b.id]).slice(0, Math.max(1, Math.ceil(free.length / 4)));
@@ -92,7 +95,25 @@ export function linePicker(lines, heard, voice, rnd = Math.random) {
     used.add(l.id);
     return l;
   };
+  let row = null;
+  const order = () => {
+    const talks = {};
+    for (const l of lines) if (l.kind === 'talk' && (!voice || voice[l.id])) (talks[l.talk] ||= []).push(l);
+    return Object.values(talks).map(list => {
+      list.sort((a, b) => a.n - b.n);
+      // The place after the line heard last. Heard to the end: the talk starts again, after all the others.
+      let last = -1; list.forEach((l, i) => { if (heard[l.id] && (last < 0 || heard[l.id] >= heard[list[last].id])) last = i; });
+      const open = last >= 0 && last < list.length - 1, when = last < 0 ? 0 : heard[list[last].id];
+      return { list: open ? list.slice(last + 1) : list, key: open ? -1 : when, tie: open ? -when : rnd() };
+    }).sort((a, b) => a.key - b.key || a.tie - b.tie).flatMap(t => t.list);
+  };
+  pick.talk = room => { row ||= order(); while (row.length && !ok(row[0])) row.shift(); if (!row.length || !fits(row[0], room)) return null; const l = row.shift(); used.add(l.id); return l; };
+  // A line that found no place can be said later
+  pick.back = l => used.delete(l.id);
+  return pick;
 }
+/* A coach is never quiet for long: from one sentence to the next it takes at most this many seconds */
+const PACE = { often: 14.5, some: 40 };
 
 /* Beats of one set: {t, sec, dir, word, rep, from, to, clip, extra}. dir 1 fills the screen, -1 empties it, 0 holds. */
 export function setBeats(id, reps, speed, EX, len) {
@@ -113,7 +134,7 @@ export function setBeats(id, reps, speed, EX, len) {
   return beats;
 }
 
-/* o: {EX, speed, clips: id -> text, voice: id -> [file, seconds] or null, pick, rnd}
+/* o: {EX, speed, clips: id -> text, voice: id -> [file, seconds] or null, pick, rnd, talk: often | some}
    Segment: {kind, label, title, cue, sub, dur, anim, item, set, reps, clips: [{t, id, sec, text, line}], beats} */
 export function buildSegments(plan, o) {
   const { EX, speed, clips, voice, pick, rnd = Math.random } = o, segs = [];
@@ -128,14 +149,30 @@ export function buildSegments(plan, o) {
     let t = Math.max(start, tail);
     tail = 0;
     return {
-      say(id, gap = .5, line) { const s = id && len(id); if (s == null || t + s > end) return false; put(seg, t, id, undefined, line ? line.id : null); t += s + gap; return true; },
+      say(id, gap = .5, line) { const s = id && len(id); if (s == null || t + s > end) return false; put(seg, t, id, line ? line.text : undefined, line ? line.id : null); t += s + gap; return true; },
       at(x) { t = Math.max(t, x); }
     };
   };
   // Places a clip so that it ends `before` seconds before the segment does; returns its start
   const ending = (seg, id, before = .05) => { const s = len(id); if (s == null || s + before > seg.dur) return seg.dur; put(seg, seg.dur - s - before, id); return seg.dur - s - before; };
   const push = seg => { segs.push(Object.assign({ clips: [], beats: [], sub: '', cue: '' }, seg)); return segs[segs.length - 1]; };
-  const lineOf = (v, kinds, ex) => { const l = pick(kinds, ex); if (l) v.say(l.id, .8, l); };
+  const pace = PACE[o.talk] || PACE.often;
+  /* Fills the silence of a segment between the clips it has already. `sources` are asked in turn for a line that fits. */
+  const fill = (seg, sources, end = seg.dur - 1) => {
+    const full = new Set(); // places where nothing fits
+    for (let turn = 0; turn < 200; turn++) {
+      const l = seg.clips.slice().sort((a, b) => a.t - b.t), marks = [{ a: 0, b: 0 }, ...l.map(c => ({ a: c.t, b: c.t + c.sec })), { a: end, b: end, last: true }];
+      const i = marks.findIndex((m, k) => k < marks.length - 1 && !full.has(m.a) && marks[k + 1].a - m.a > pace);
+      if (i < 0) return;
+      const m = marks[i], to = marks[i + 1].a - (marks[i + 1].last ? 0 : 1.2), room = to - m.b - 1.6;
+      let line = null;
+      for (const ask of sources) { line = room > 2 && ask(room); if (line) break; }
+      if (!line) { full.add(m.a); continue; }
+      put(seg, Math.max(m.b + 1.6, Math.min(m.a + pace - 1, to - len(line.id) - .4)), line.id, line.text, line.id);
+    }
+  };
+  const talk = room => pick.talk(room), about = (kinds, id) => room => pick(kinds, id, room), facts = about(['fact']), any = about(['fact', 'cheer']);
+  const lineOf = (v, kinds, ex) => { const l = pick(kinds, ex); if (l && !v.say(l.id, .8, l)) pick.back(l); };
 
   const add = {
     warm() {
@@ -144,6 +181,7 @@ export function buildSegments(plan, o) {
         if (!i) { v.say(one('transition-start', 2)); v.say(one('transition-warmup', 2)); }
         v.say('name-' + m.id); v.say('setup-' + m.id);
         if (m.dur >= 100) { v.at(m.dur * .45); lineOf(v, ['form'], m.id); }
+        fill(s, [talk, any]);
       });
     },
     items() {
@@ -155,6 +193,7 @@ export function buildSegments(plan, o) {
         v.say('name-' + it.id); v.say('setup-' + it.id);
         if (it.goalW != null) { v.say(readyClip(it.sets[0].w, it.unit, voice)); if (e.perHand) v.say('per-hand', .4); }
         if (it.sets[0].ramp) v.say('ramp');
+        fill(r, [about(['form', 'caution'], it.id), any], r.clips.find(c => c.id === 'go')?.t ?? r.dur - 1);
         it.sets.forEach((set, i) => {
           const w = push({ kind: it.hold ? 'hold' : 'reps', label: '운동', title: e.name, sub: `${i + 1} / ${n} 세트`, cue: e.setup, dur: setTime(it, set, speed, EX), item: k, set: i, anim: it.id, reps: set.reps });
           if (it.hold) {
@@ -178,6 +217,7 @@ export function buildSegments(plan, o) {
           s.at(it.rest * .45);
           lineOf(s, rnd() < .7 ? ['fact'] : ['cheer']);
           if (voice) updateRestWeight(p, it.sets[i + 1], it.unit, voice);
+          fill(p, [facts, talk, any]);
         });
       });
     },
@@ -190,9 +230,10 @@ export function buildSegments(plan, o) {
       const half = d >= 240 ? d / 2 : 0;
       for (let t = 60, i = 0, told = false; t < minute - 15; t += 60, i++) {
         v.at(t);
-        if (half && !told && t + 30 >= half) { v.say('cardio-half'); told = true; } else if (i % 2) lineOf(v, ['fact']); else lineOf(v, ['form', 'caution'], id);
+        if (half && !told && t + 30 >= half) { v.say('cardio-half'); told = true; } else if (i % 2 && o.talk === 'some') lineOf(v, ['fact']); else lineOf(v, ['form', 'caution'], id);
       }
       if (d >= 180) put(s, minute, 'cardio-minute');
+      fill(s, [talk, any]);
     },
     cool() {
       plan.cool.forEach((m, i) => {
@@ -201,6 +242,7 @@ export function buildSegments(plan, o) {
         if (!i) v.say(one('transition-cooldown', 2));
         if (EX[m.id]) { v.say('name-' + m.id); v.say('setup-' + m.id); } else v.say('easy-walk');
         if (TWO_SIDES.has(m.id)) { v.at(m.dur / 2); v.say('switch'); }
+        fill(s, [talk, any], end ? undefined : m.dur - .5);
       });
     }
   };

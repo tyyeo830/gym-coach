@@ -88,7 +88,7 @@ input[type=checkbox]:checked{background:var(--ink);box-shadow:inset 0 0 0 5px va
 .step b{display:block;font-size:17px;line-height:22px;letter-spacing:-.02em}
 #vW,#vR{font-size:21px;line-height:27px;font-weight:800;letter-spacing:-.04em}
 .step span{display:block;font-size:12px;line-height:16px;color:var(--soft)}
-.p-feel{display:grid;grid-template-columns:1fr 1fr;gap:6px}
+.p-feel{display:grid;grid-template-columns:1.45fr 1fr 1fr;gap:5px}
 .p-feel button{border-radius:14px;background:rgba(255,255,255,.8);font-size:14px;font-weight:600;letter-spacing:-.03em;white-space:nowrap}
 .p-feel [aria-pressed=true]{background:var(--ink);color:var(--paper)}
 .off{visibility:hidden}

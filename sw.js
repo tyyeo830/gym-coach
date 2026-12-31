@@ -1,7 +1,7 @@
 /* Keeps the app usable without a connection.
    Pages and data: newest version first, the stored one when there is no connection.
    Voice clips: the stored one first, because they are many and never change. Raise VOICE when clips were made again. */
-const SHELL = 'gymcoach-shell-9', VOICE = 'gymcoach-voice-1';
+const SHELL = 'gymcoach-shell-10', VOICE = 'gymcoach-voice-1';
 const FILES = ['./', 'index.html', 'css/app.css', 'manifest.webmanifest', 'icon-180.png', 'js/app.js', 'js/player.js', 'js/audio.js', 'js/session.js', 'js/plan.js', 'js/figure.js', 'js/store.js', 'js/config.js',
   'data/exercises.json', 'data/lines.json', 'data/clips.json', 'data/voice.json'];
 

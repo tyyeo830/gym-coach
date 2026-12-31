@@ -47,10 +47,15 @@ export function bothUnits(w, unit) {
   const kg = v => (Math.round(v * 2) / 2) + ' kg', lb = v => Math.round(v) + ' lb';
   return unit === 'lb' ? [lb(w), kg(w * LB)] : [(Math.round(w * 10) / 10) + ' kg', lb(w / LB)];
 }
+/* Skeletal muscle as a share of body weight in 468 adults (Janssen 2000) [men, women]. Someone with more or less muscle
+   than that starts heavier or lighter. Only half of the difference counts: scales measure muscle in another way than the study. */
+const MUSCLE = [.384, .306];
+const between = (lo, x, hi) => Math.max(lo, Math.min(hi, x));
+const muscleFactor = (p, man, kg) => p.muscle > 0 && p.weight > 0 ? between(.85, 1 + (p.muscle / (kg * MUSCLE[man ? 0 : 1]) - 1) / 2, 1.15) : 1;
 const ageFactor = a => a < 30 ? 1 : a < 40 ? .9 : a < 50 ? .8 : a < 60 ? .7 : a < 70 ? .6 : .5;
 
-/* First weight for someone with no record: {w, why, missing} */
-export function firstWeight(id, p, unit, EX, year) {
+/* First weight for someone with no record: {w, why, missing}. `strength`: how the weights this person really lifts compare with the estimate */
+export function firstWeight(id, p, unit, EX, year, strength = 1) {
   const known = (p.known || {})[id];
   if (known && known.w > 0 && known.reps > 0) {
     const max = toKg(known.w, known.unit) * (1 + Math.min(15, known.reps) / 30);
@@ -60,12 +65,22 @@ export function firstWeight(id, p, unit, EX, year) {
   if (!p.sex) missing.push('sex');
   if (!p.birthYear) missing.push('birthYear');
   if (!p.weight) missing.push('weight');
-  if (missing.length === 3 && !p.experience) return { w: stepOf(id, unit, EX), why: '정보가 없어 가장 가벼운 무게예요', missing };
+  if (missing.length === 3 && !p.experience && strength === 1) return { w: stepOf(id, unit, EX), why: '정보가 없어 가장 가벼운 무게예요', missing };
   const share = SHARE[id][p.sex === 'm' ? 0 : 1], cap = p.sex === 'm' ? 79.5 : 63.6;
   const age = p.birthYear ? ageFactor(year - p.birthYear) : .6;
   const exp = { new: 1, some: 1.2, regular: 1.4 }[p.experience] || 1;
-  const kg = share * Math.min(p.weight || 50, cap) * age * exp;
-  return { w: snap(fromKg(kg, unit), id, unit, EX), why: missing.length ? '정보가 부족해 가볍게 잡았어요' : '몸 정보로 계산한 첫 무게예요', missing };
+  const body = Math.min(p.weight || 50, cap), kg = share * body * muscleFactor(p, p.sex === 'm', body) * age * exp * strength;
+  return { w: snap(fromKg(kg, unit), id, unit, EX), why: strength !== 1 ? '다른 운동에서 든 무게를 보고 맞췄어요' : missing.length ? '정보가 부족해 가볍게 잡았어요' : '몸 정보로 계산한 첫 무게예요', missing };
+}
+/* The weights of other exercises tell more than body weight and age: the middle value of lifted / estimated.
+   One exercise alone counts half. */
+export function strengthOf(lifts, p, EX, year) {
+  const all = Object.keys(lifts).filter(id => SHARE[id] && EX[id] && lifts[id].w > 0).map(id => {
+    const x = lifts[id]; return x.w / firstWeight(id, { ...p, known: {} }, x.unit || 'kg', EX, year).w * (x.feel === 'hard' || x.missed ? .9 : 1);
+  }).sort((a, b) => a - b), n = all.length;
+  if (!n) return 1;
+  const mid = (all[Math.floor((n - 1) / 2)] + all[Math.ceil((n - 1) / 2)]) / 2;
+  return between(.7, n === 1 ? 1 + (mid - 1) / 2 : mid, 1.5);
 }
 /* Weight rules as agreed in the design, section 7. The break is counted from the last workout of any kind: the A and B
    days alternate, so one exercise is often two weeks old although the person trains every week. */
@@ -87,15 +102,31 @@ export function nextWeight(id, last, unit, feel, EX, now, profile, lastWorkout =
   return { w, why: '지난번과 같은 무게예요', missing: [] };
 }
 
-/* The next set of the same workout. After the light first set the planned weight follows, unless it was hard. */
+/* Up by about `part`, to the nearest weight that exists, at least one step */
+const jump = (w, part, step) => Math.max(w + step, Math.round(w * (1 + part) / step) * step);
+/* The next set of the same workout. After the light first set the planned weight follows, unless it was hard.
+   feel: easy | ok | hard | light ("much too easy"). On an exercise without a record the right weight is still being looked for:
+   "easy" then goes up by about 15 % instead of the smallest step. All these shares are estimates. */
 export function afterSet(item, index, feel, EX, missed = false) {
   const set = item.sets[index], step = stepOf(item.id, item.unit, EX);
   // Fewer repetitions on purpose, but easy: that is no reason to go down
-  if (missed && feel !== 'easy') return Math.max(step, set.w - step);
-  if (set.ramp) return feel === 'hard' ? set.w : Math.max(set.w, item.goalW);
+  if (missed && feel !== 'easy' && feel !== 'light') return Math.max(step, set.w - step);
+  if (set.ramp) return feel === 'hard' ? set.w : Math.max(set.w, feel === 'light' ? jump(item.goalW, .2, step) : item.goalW);
   if (feel === 'hard') return Math.max(step, set.w - step);
-  // A step of more than 10 % is too much within one workout
-  return feel === 'easy' && !missed && step / set.w <= .1 + 1e-9 ? set.w + step : set.w;
+  if (missed) return set.w;
+  if (feel === 'light') return jump(set.w, .25, step);
+  if (feel === 'easy' && item.first) return jump(set.w, .15, step);
+  // Later on, a step of more than 10 % is too much within one workout
+  return feel === 'easy' && step / set.w <= .1 + 1e-9 ? set.w + step : set.w;
+}
+/* What was lifted so far makes the first weight of an exercise to come more exact. Returns whether it changed. */
+export function retune(it, strength, ctx) {
+  if (!it.first || it.sets.some(s => s.manual)) return false;
+  const a = firstWeight(it.id, ctx.profile, it.unit, ctx.EX, new Date(ctx.now).getFullYear(), strength);
+  if (a.w === it.goalW) return false;
+  it.goalW = a.w; it.why = a.why;
+  for (const s of it.sets) s.w = s.ramp ? snap(a.w * LIGHT, it.id, it.unit, ctx.EX) : a.w;
+  return true;
 }
 
 /* ---------- plan ---------- */
@@ -119,7 +150,9 @@ export function resolveFocus(focus, sessions, now) {
 }
 const allowed = (id, p, EX) => !(EX[id].stress || []).some(k => (p.limits || {})[k]) && !(p.without || []).includes(id);
 
-/* ctx: {profile, lifts, sessions, speed, EX, now} */
+/* The light first set, as a share of the planned weight, which is a careful one already */
+const LIGHT = .6;
+/* ctx: {profile, lifts, sessions, speed, EX, now, strength (worked out from the lifts when missing)} */
 export function makeItem(id, base, ctx, feel, fresh) {
   const { profile: p, lifts, EX, now } = ctx, it = { ...base, id };
   if (EX[id].holdOnly) {
@@ -130,10 +163,10 @@ export function makeItem(id, base, ctx, feel, fresh) {
   it.unit = (p.units || {})[id] || p.unit || 'kg';
   const last = lifts[id];
   let a = { w: null, why: '', missing: [] };
-  if (weighted(id, EX)) a = last ? nextWeight(id, last, it.unit, feel, EX, now, p, Math.max(last.at, ...(ctx.sessions || []).map(s => s.at))) : firstWeight(id, p, it.unit, EX, new Date(now).getFullYear());
-  Object.assign(it, { goalW: a.w, why: a.why, missing: a.missing, ramp: a.w != null && (!last || !!fresh || !!a.returning) });
+  if (weighted(id, EX)) a = last ? nextWeight(id, last, it.unit, feel, EX, now, p, Math.max(last.at, ...(ctx.sessions || []).map(s => s.at))) : firstWeight(id, p, it.unit, EX, new Date(now).getFullYear(), ctx.strength || strengthOf(lifts, p, EX, new Date(now).getFullYear()));
+  Object.assign(it, { goalW: a.w, why: a.why, missing: a.missing, ramp: a.w != null && (!last || !!fresh || !!a.returning), first: a.w != null && (!last || !!fresh) });
   it.sets = Array.from({ length: base.count }, (_, i) => i === 0 && it.ramp
-    ? { reps: 10, w: snap(a.w / 2, id, it.unit, EX), ramp: true } : { reps: base.reps, w: a.w });
+    ? { reps: 10, w: snap(a.w * LIGHT, id, it.unit, EX), ramp: true } : { reps: base.reps, w: a.w });
   return it;
 }
 /* today: {minutes, feel: tired|normal|fresh, focus} */
@@ -153,7 +186,9 @@ export function buildPlan(today, ctx) {
     if (!c.length) continue;
     const id = c[pass === 1 && rf.variant === 'B' && rf.focus === 'full' && c.length > 1 ? 1 : 0], main = pass === 1 && F.mains.includes(slot);
     const base = EX[id].holdOnly ? { slot, main: false, count: 2, reps: 10, rest: 45, prep: 30 }
-      : main ? { slot, main, count: tired ? 2 : reg && today.feel === 'fresh' ? 4 : 3, reps: reg ? 10 : 12, rest: (reg ? 90 : 75), prep: items.length ? 40 : 45 }
+      : main ? { slot, main,
+        // A tired day has two sets. Without a record the first one is only light, so one more is needed to do any work.
+        count: tired ? (weighted(id, EX) && !ctx.lifts[id] ? 3 : 2) : reg && today.feel === 'fresh' ? 4 : 3, reps: reg ? 10 : 12, rest: (reg ? 90 : 75), prep: items.length ? 40 : 45 }
       : { slot, main, count: 2, reps: EX[id].group === 'core' ? 10 : 12, rest: 60, prep: 35 };
     if (main && tired) base.rest = 90;
     let it = makeItem(id, base, ctx, today.feel);
