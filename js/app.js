@@ -128,7 +128,7 @@ function today() {
   const parts = {
     warm: li('준비운동', min(sum(plan.warm))), cardio: plan.cardio.dur ? li(EX[plan.cardio.id].name, min(plan.cardio.dur)) : '', cool: li('마무리 스트레칭', min(sum(plan.cool))),
     items: plan.items.map(it => li(EX[it.id].name, it.hold ? `${it.hold}초, ${it.sets.length}세트` : `${it.sets[it.sets.length - 1].reps}회, ${it.sets.length}세트`,
-      it.goalW == null ? '' : `${weightText(it.goalW, it.unit)}${EX[it.id].perHand ? ' (한 손)' : ''}. ${it.ramp ? '첫 세트는 절반 무게로 해요.' : it.why + '.'}`)).join('')
+      it.goalW == null ? '' : it.ramp && it.sets[0].w < it.goalW ? `1세트 ${weightText(it.sets[0].w, it.unit)}${EX[it.id].perHand ? ' (한 손)' : ''}. 쉬우면 2세트부터 ${weightText(it.goalW, it.unit)}` : `${weightText(it.goalW, it.unit)}${EX[it.id].perHand ? ' (한 손)' : ''}. ${it.why}.`)).join('')
   };
   return `<h1>${p.name ? esc(p.name) + '님, ' : ''}오늘 운동할까요?</h1>
     ${S.running ? `<button type="button" class="main fire" data-act="resume">하던 운동 이어서 하기</button><button type="button" class="plain" data-act="drop">하던 운동 정리하기</button>` : ''}

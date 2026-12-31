@@ -14,7 +14,7 @@ function shownText(id, said) {
   return said && /^(ten-|hold-five|cardio-minute)/.test(id) ? said.replace('십 초', '10초').replace('오 초', '5초').replace('일 분', '1분') : said;
 }
 
-/* Replace only the weight cue. Preserve other instructions, the countdown and the segment duration. */
+/* Replace only the weight cue, which names the weight of the first set. Preserve other instructions, the countdown and the segment duration. */
 export function updateReadyWeight(segment, item, voice, elapsed) {
   const isWeight = c => /^(kg|lb)-/.test(c.id);
   const old = segment.clips.find(isWeight);
@@ -22,7 +22,7 @@ export function updateReadyWeight(segment, item, voice, elapsed) {
   const setup = segment.clips.find(c => c.id === 'setup-' + item.id);
   const countdown = segment.clips.find(c => c.id === 'go');
   const limit = countdown ? countdown.t : segment.dur;
-  const id = item.unit + '-' + item.goalW;
+  const id = item.unit + '-' + item.sets[0].w;
   const t = Math.max(old ? old.t : setup ? setup.t + setup.sec + .5 : 1.2, elapsed + .15);
   const sec = voice[id]?.[1];
   segment.clips = segment.clips.filter(c => !isWeight(c) && c !== ramp);
@@ -109,7 +109,7 @@ export function buildSegments(plan, o) {
         const v = speaker(r, 1.2, ending(r, 'go') - .3);
         v.say(k === 0 ? one('transition-main', 2) : last ? one('transition-last-move', 2) : one('transition-next', 4));
         v.say('name-' + it.id); v.say('setup-' + it.id);
-        if (it.goalW != null) v.say(`${it.unit}-${it.goalW}`);
+        if (it.goalW != null) v.say(`${it.unit}-${it.sets[0].w}`);
         if (it.sets[0].ramp) v.say('ramp');
         it.sets.forEach((set, i) => {
           const w = push({ kind: it.hold ? 'hold' : 'reps', label: '운동', title: e.name, sub: `${i + 1} / ${n} 세트`, cue: e.setup, dur: setTime(it, set, speed, EX), item: k, set: i, anim: it.id, reps: set.reps });

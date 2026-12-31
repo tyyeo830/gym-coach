@@ -16,12 +16,15 @@ export function createPlayer(o) {
   const { S, data } = o, { EX } = data, el = $('player'), coach = new Coach(data.voice);
   let R = null;            // the running session, saved with the records: {id, at, plan, i, pos, sets, cardio}
   let segs = [], after = []; // `after[i]`: seconds that follow segment i
-  let playing = false, t0 = 0, sound = false, token = 0, planned = -1, lineAt = null, lock = null, left = false, savedAt = 0, saidAt = 0, from0 = 0;
+  let playing = false, paused = false, t0 = 0, sound = false, token = 0, planned = -1, lineAt = null, lock = null, left = false, savedAt = 0, saidAt = 0, from0 = 0;
   const now = () => sound ? coach.now : performance.now() / 1000;
   const pos = () => playing ? now() - t0 : R.pos;
   const seg = () => segs[R.i];
   const key = (k, i) => k + '-' + i;
-  coach.onstate = s => { if (playing && sound && s !== 'running') pause('잠시 멈췄어요', '전화나 다른 앱 때문에 소리가 멈췄어요.'); };
+  coach.onstate = s => { if (playing && sound && s !== 'running') pause('전화나 다른 앱 때문에 소리가 멈췄어요.'); };
+
+  /* A pause leaves the whole screen in view, so the weight and the form can be read while the equipment is moved */
+  function setPaused(on) { paused = on; $('pBar').hidden = on; $('pHold').hidden = !on; }
 
   /* ---------- building ---------- */
   function build() {
@@ -57,7 +60,7 @@ export function createPlayer(o) {
 
   /* ---------- running ---------- */
   async function play(i, from) {
-    const my = ++token; playing = false; coach.silence();
+    const my = ++token; playing = false; setPaused(false); coach.silence();
     if (i !== R.i) { R.i = i; }
     let p = Math.max(0, from), lead = .15;
     const s = segs[i], work = s.kind === 'reps' || s.kind === 'hold';
@@ -125,12 +128,14 @@ export function createPlayer(o) {
     for (let j = i + 1; j < it.sets.length; j++) if (!R.sets[key(k, j)] && !it.sets[j].manual) it.sets[j].w = w;
   }
 
-  function pause(title = '잠시 멈췄어요', note = '준비되면 이어서 가요.') {
-    if (!R || !playing && !$('pAsk').hidden) return;
+  function pause(note = '') {
+    if (!R || paused || !playing && !$('pAsk').hidden) return;
     if (playing) R.pos = Math.max(0, pos());
-    playing = false; token++; coach.silence(); o.save();
-    const s = seg(), again = ['reps', 'hold', 'rest'].includes(s.kind);
-    ask(title, note, [['이어서 하기', go], ...(again ? [['이 세트 다시', () => { const j = segs.findIndex(x => x.item === s.item && x.set === s.set && (x.kind === 'reps' || x.kind === 'hold')); go(j, 0); }]] : []), ['오늘은 여기까지', stop]]);
+    playing = false; token++; cancelAnimationFrame(raf); coach.silence(); o.save();
+    setPaused(true);
+    $('pAgain').classList.toggle('off', !['reps', 'hold', 'rest'].includes(seg().kind));
+    text($('pWord'), '잠시 멈췄어요');
+    if (note) { text($('pLine'), note); $('pLine').classList.remove('small'); }
   }
   /* A tap that brings the sound back */
   async function go(i = R.i, from = R.pos) {
@@ -141,7 +146,7 @@ export function createPlayer(o) {
   }
   document.addEventListener('visibilitychange', () => {
     if (!R || el.hidden) return;
-    if (document.hidden) { go.renew = true; if (playing) pause('다시 오셨네요', '눌러서 이어 가요. 소리도 다시 켜져요.'); } else awake();
+    if (document.hidden) { go.renew = true; if (playing) pause('이어서 하기를 누르면 소리도 다시 켜져요.'); } else awake();
   });
 
   function stop() {
@@ -157,7 +162,7 @@ export function createPlayer(o) {
   }
   function quit() { leave(); o.save(); o.done(null); }
   function leave() {
-    left = true; playing = false; token++; cancelAnimationFrame(raf);
+    left = true; playing = false; token++; cancelAnimationFrame(raf); setPaused(false);
     // Let the last sentence finish before the sound is switched off
     const c = coach; setTimeout(() => { if (el.hidden) { c.silence(); if (c.ctx) c.ctx.suspend().catch(() => {}); } }, 4000);
     try { if (lock) lock.release(); } catch (e) {} lock = null;
@@ -165,6 +170,7 @@ export function createPlayer(o) {
   }
 
   function ask(title, note, buttons) {
+    setPaused(false);
     text($('askT'), title); text($('askP'), note);
     const box = $('askB'); box.textContent = '';
     for (const [label, run] of buttons) { const b = document.createElement('button'); b.type = 'button'; b.textContent = label; b.onclick = () => { $('pAsk').hidden = true; run(); }; box.append(b); }
@@ -229,30 +235,33 @@ export function createPlayer(o) {
   function strip() {
     const s = seg(), it = R.plan.items[s.item], prev = previousSet();
     const rec = prev && R.sets[key(prev.item, prev.set)];
-    const ready = s.kind === 'ready', rest = s.kind === 'rest';
-    const target = ready ? it.sets[0] : rest ? it.sets[s.set + 1] : null;
+    const ready = s.kind === 'ready', rest = s.kind === 'rest', work = s.kind === 'reps' || s.kind === 'hold';
+    // The big weight is always the one to lift now, or in the next set during a rest. No other weight is shown as a target.
+    const n = ready ? 0 : rest ? s.set + 1 : work ? s.set : -1, target = n < 0 ? null : it.sets[n];
     const hide = (id, off) => $(id).classList.toggle('off', off);
     hide('pEquipment', !ready);
     hide('stepW', !target || target.w == null);
+    $('stepW').classList.toggle('fixed', work);
     hide('stepR', !target);
     hide('pFeel', !rec);
-    text($('pPrompt'), rec ? '방금 세트는 어땠어요?' : ready ? '운동 무게' : '');
+    text($('pPrompt'), !target || target.w == null ? '' : work ? '지금 드는 무게' : rest ? '다음 세트 무게' : it.ramp ? '1세트 무게 (가볍게)' : '1세트 무게');
     if (target && target.w != null) {
-      const [a, b] = bothUnits(ready ? it.goalW : target.w, it.unit);
+      const [a, b] = bothUnits(target.w, it.unit);
       text($('vW'), a);
       text($('vW2'), b + (EX[it.id].perHand ? ', 한 손' : ''));
     }
     if (target) {
       text($('vR'), it.hold ? it.hold + '초' : target.reps + '회');
-      text($('vR2'), ready ? it.sets.length + '세트' : '다음 세트');
+      text($('vR2'), `${it.sets.length}세트 중 ${n + 1}세트`);
     }
     if (rec) {
       for (const b of $('pFeel').children) b.setAttribute('aria-pressed', rec.asked && b.dataset.p === 'feel-' + rec.feel);
     }
     text($('pTitle'), s.title); $('pTitle').style.fontSize = s.title.length > 13 ? '16px' : '';
-    const w = (x, unit) => x == null ? '' : ', ' + weightText(x, unit);
-    text($('pSub'), s.kind === 'reps' ? s.sub + w(it.sets[s.set].w, it.unit) : s.kind === 'rest' ? s.sub + w(it.sets[s.set + 1].w, it.unit)
-      : s.kind === 'ready' ? (it.ramp ? '첫 세트는 가볍게' + w(it.sets[0].w, it.unit) : it.why || s.label) : s.sub || s.label);
+    // A light first set: say what makes the weight go up
+    const up = it && it.ramp && it.goalW > it.sets[0].w ? weightText(it.goalW, it.unit) : '';
+    text($('pSub'), ready ? (up ? `쉬우면 2세트부터 ${up}` : it.why || s.label)
+      : rest && s.set === 0 && up && rec && !rec.asked && rec.reps >= rec.goal && !target.manual && target.w < it.goalW ? `쉬웠다고 누르면 ${up}` : s.sub || s.label);
   }
 
   /* ---------- buttons ---------- */
@@ -268,6 +277,7 @@ export function createPlayer(o) {
     updateReadyWeight(s, R.plan.items[s.item], data.voice, at);
     lineAt = null;
     if (!sound) return;
+    if (paused) { coach.load([s]); return; }
     playing = false;
     R.pos = at;
     coach.silence();
@@ -282,9 +292,11 @@ export function createPlayer(o) {
       next.manual = true;
       return;
     }
-    it.goalW = Math.max(step, it.goalW + dir * step);
-    it.why = '직접 고른 무게예요';
-    it.sets.forEach((x, i) => { x.w = i === 0 && it.ramp ? snap(it.goalW / 2, it.id, it.unit, EX) : it.goalW; });
+    const first = it.sets[0], w = Math.max(step, first.w + dir * step);
+    first.manual = true;
+    // The light first set changes alone; the planned weight only follows when the first set is heavier
+    if (!it.ramp || w > it.goalW) { it.goalW = w; it.why = '직접 고른 무게예요'; it.sets.forEach(x => { x.w = w; }); }
+    first.w = w;
     refreshReady();
   }
   const act = {
@@ -307,10 +319,11 @@ export function createPlayer(o) {
       S.profile.units[it.id] = unit;
       const { slot, main, count, reps, rest, prep } = it;
       const x = makeItem(it.id, { slot, main, count, reps, rest, prep }, o.ctx(), R.plan.feel, it.ramp);
-      if (it.why === '직접 고른 무게예요') {
-        x.why = it.why;
-        x.goalW = snap(fromKg(toKg(it.goalW, it.unit), unit), it.id, unit, EX);
-        x.sets.forEach((set, i) => { set.w = i === 0 && x.ramp ? snap(x.goalW / 2, it.id, unit, EX) : x.goalW; });
+      if (it.sets[0].manual) {
+        const other = w => snap(fromKg(toKg(w, it.unit), unit), it.id, unit, EX);
+        x.why = it.why; x.goalW = other(it.goalW);
+        x.sets.forEach((set, i) => { set.w = other(it.sets[i].w); });
+        x.sets[0].manual = true;
       }
       R.plan.items[k] = { ...x, tried: it.tried };
       o.profile();
@@ -331,8 +344,13 @@ export function createPlayer(o) {
       ask(`${EX[it.id].name}, 못 하나요?`, '비슷한 운동으로 바꿔 드려요. 전체 시간은 그대로예요.', [['오늘만 바꾸기', () => swap(false)], ['앞으로도 빼기', () => swap(true)], ['그냥 하기', () => go(R.i, keep)]]);
     },
     back: () => { const p = pos(); if (p > 4 || !R.i) return play(R.i, 0); play(R.i - 1, 0); },
-    next: () => { const s = seg(); finish(s, Math.max(0, pos())); if (R.i === segs.length - 1) return stop(); play(R.i + 1, 0); },
-    pause: () => pause()
+    next: () => {
+      const s = seg(), p = Math.max(0, pos());
+      if ((s.kind === 'reps' || s.kind === 'hold') && p < s.dur - 1.5) return askSet(s, p);
+      finish(s, p); onward();
+    },
+    pause: () => pause(), go: () => go(), stop: () => stop(),
+    again: () => { const s = seg(), j = segs.findIndex(x => x.item === s.item && x.set === s.set && (x.kind === 'reps' || x.kind === 'hold')); go(j, 0); }
   };
   for (const f of ['easy', 'hard']) act['feel-' + f] = () => {
     const s = previousSet();
@@ -343,6 +361,16 @@ export function createPlayer(o) {
     rec.asked = true;
     carry(s.item, s.set);
   };
+  function onward(run = play) { if (R.i === segs.length - 1) return stop(); run(R.i + 1, 0); }
+  /* "Next" in the middle of a set: people are often faster than the count, so ask instead of guessing */
+  function askSet(s, p) {
+    R.pos = p; playing = false; token++; coach.silence();
+    const it = R.plan.items[s.item], m = measure(s, p), leave = sec => () => { if (sec) finish(s, sec); R.pos = sec; onward(go); };
+    ask('이 세트는 어디까지 했어요?', '고른 만큼만 기록해요.', [
+      [it.hold ? `${it.hold}초 다 했어요` : `${it.sets[s.set].reps}회 다 했어요`, leave(s.dur)],
+      ...(m ? [[it.hold ? `${m.hold}초까지 했어요` : `${m.reps}회까지 했어요`, leave(p)]] : []),
+      ['안 하고 건너뛸게요', leave(0)], ['계속 할게요', () => go()]]);
+  }
   function skipItem(k) { const j = segs.findIndex((x, i) => i > R.i && x.item !== k); go(j < 0 ? segs.length - 1 : j, 0); }
   el.addEventListener('click', e => { const b = e.target.closest('[data-p]'); if (!b || !R || b.classList.contains('off')) return; act[b.dataset.p](); if (R) { strip(); o.save(); } });
 

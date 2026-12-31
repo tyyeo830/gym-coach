@@ -87,7 +87,9 @@ input[type=checkbox]:checked{background:var(--ink);box-shadow:inset 0 0 0 5px va
 .step{display:grid;grid-template-columns:46px 1fr 46px;background:rgba(255,255,255,.8);border-radius:16px;align-items:center}
 .step button{height:54px;font-size:26px;font-weight:600}
 .step .val{text-align:center;white-space:nowrap;font-variant-numeric:tabular-nums;overflow:hidden}
+.step.fixed button{visibility:hidden}
 .step b{display:block;font-size:17px;line-height:22px;letter-spacing:-.02em}
+#vW,#vR{font-size:22px;line-height:27px;font-weight:800}
 .step span{display:block;font-size:12px;line-height:16px;color:var(--soft)}
 .p-three{position:absolute;inset:auto 0 0;height:50px;display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
 .p-three button{border-radius:16px;background:rgba(255,255,255,.8);font-size:14px;font-weight:600;white-space:nowrap}
@@ -96,6 +98,7 @@ input[type=checkbox]:checked{background:var(--ink);box-shadow:inset 0 0 0 5px va
 .p-bar{display:grid;grid-template-columns:1fr 1.5fr 1fr;gap:8px}
 .p-bar button{border-radius:30px;background:#fff;font-weight:700}
 .p-bar .strong{background:var(--ink);color:var(--paper)}
+.p-bar .go{background:var(--fill);box-shadow:0 0 0 2px var(--ink)}
 .p-ask{position:absolute;inset:0;background:var(--ink);color:var(--paper);display:grid;align-items:center;padding:24px;z-index:2}
 .p-ask h2{font-size:30px;line-height:1.25;letter-spacing:-.03em;color:inherit;margin:0 0 10px}
 .p-ask p{margin:0 0 26px;color:var(--line);min-height:50px}
